@@ -1,6 +1,6 @@
 export const requiredSettings = [
   "SUPABASE_URL",
-  "SUPABASE_SERVICE_ROLE_KEY",
+  "SUPABASE_SECRET_KEY",
   "RESEND_API_KEY",
   "EMAIL_FROM",
   "APP_ORIGIN",
@@ -10,7 +10,7 @@ export const requiredSettings = [
 export function inspectConfig(env: Record<string, string | undefined>) {
   const issues: string[] = [];
   const liveRequested = Boolean(
-    env.SUPABASE_URL || env.SUPABASE_SERVICE_ROLE_KEY || env.RESEND_API_KEY,
+    env.SUPABASE_URL || env.SUPABASE_SECRET_KEY || env.RESEND_API_KEY,
   );
   if (!liveRequested) return { mode: "demo" as const, issues };
   for (const key of requiredSettings)

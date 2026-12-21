@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { inspectConfig } from "../lib/config";
 const configured = {
   SUPABASE_URL: "https://example.supabase.co",
-  SUPABASE_SERVICE_ROLE_KEY: "example-secret",
+  SUPABASE_SECRET_KEY: "example-secret",
   RESEND_API_KEY: "example-mail-key",
   EMAIL_FROM: "Student Platform <onboarding@resend.dev>",
   APP_ORIGIN: "https://students.example.com",
