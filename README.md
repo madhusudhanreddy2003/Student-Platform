@@ -13,6 +13,10 @@ Open http://localhost:3000. Without Supabase credentials the app displays **Demo
 
 ## Live setup
 
+Run `npm run check:live` after entering the server configuration. It reports missing settings and checks database tables and private storage without sending emails or printing credentials. Partial configuration shows a setup page instead of silently falling back to a demo. Mode is determined at request time, so restarting with the completed configuration enables live services without baking a demo flag into the build.
+
+For a temporary no-domain test, Resend's `Student Platform <onboarding@resend.dev>` sender can send only to the email address of your Resend account. Use that same email for the test admin and OTP checks. A verified sender domain is required before sending to students; this restricted test setup is not production launch readiness.
+
 1. Create a Supabase project and run `supabase/migrations/001_platform.sql` in its SQL editor. This creates database tables, rate-limit/OTP functions, and four private storage buckets. The migration is intended for a new project; do not apply it blindly to an existing database.
 2. Copy `.env.example` to `.env.local`. Configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`, `APP_ORIGIN`, and `OTP_SECRET` (a random value of at least 32 characters). Use a verified Resend sender domain. Keep service-role and email credentials server-only; never use `NEXT_PUBLIC_` for them.
 3. Set `APP_ORIGIN` to the exact HTTPS origin of the deployed app. State-changing endpoints enforce this origin. Production session cookies are Secure, HttpOnly, SameSite=Lax, and expire after eight hours.
