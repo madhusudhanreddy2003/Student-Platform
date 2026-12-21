@@ -1,0 +1,591 @@
+import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
+import { randomUUID } from "node:crypto";
+import sanitizeHtml from "sanitize-html";
+import { z } from "zod";
+import {
+  db,
+  currentUser,
+  HttpError,
+  assertResult,
+  rate,
+  event,
+  sendOtp,
+  consume,
+  issueSession,
+  tokenDigest,
+  sameOrigin,
+} from "@/lib/server";
+import {
+  credentials,
+  registration,
+  verification,
+  profileInput,
+  projectInput,
+  materialInput,
+  bannerInput,
+} from "@/lib/validation";
+import type { Profile } from "@/lib/types";
+export const runtime = "nodejs";
+type Context = { params: Promise<{ path: string[] }> };
+const json = (v: unknown, status = 200) =>
+  NextResponse.json(v, { status, headers: { "Cache-Control": "no-store" } });
+async function handler(req: Request, ctx: Context) {
+  try {
+    const path = (await ctx.params).path.join("/"),
+      method = req.method,
+      s = db();
+    if (method !== "GET") sameOrigin(req);
+    if (path === "auth/login" && method === "POST") {
+      const input = credentials.parse(await req.json());
+      await rate(`login:${input.email}`, 10, 900);
+      const { data, error } = await s.auth.signInWithPassword(input);
+      if (error || !data.user) {
+        await event("login.rejected", null, "warning");
+        throw new HttpError(400, "Invalid credentials or unverified account.");
+      }
+      const { data: p } = await s
+        .from("profiles")
+        .select("*")
+        .eq("id", data.user.id)
+        .eq("status", "active")
+        .maybeSingle();
+      if (!p) throw new HttpError(403, "This account is not active.");
+      return json({
+        challenge_id: await sendOtp(p as Profile, "login"),
+        purpose: "login",
+      });
+    }
+    if (path === "auth/register" && method === "POST") {
+      const input = registration.parse(await req.json());
+      await rate(`register:${input.email}`, 5, 3600);
+      const { data: invite, error } = await s
+        .from("platform_ids")
+        .select("*")
+        .eq("id", input.platform_id)
+        .eq("email", input.email)
+        .is("claimed_by", null)
+        .maybeSingle();
+      assertResult(error);
+      if (!invite)
+        throw new HttpError(
+          400,
+          "Registration is unavailable for these details. Contact your administrator.",
+        );
+      const { data: u, error: e } = await s.auth.admin.createUser({
+        email: input.email,
+        password: input.password,
+        email_confirm: false,
+      });
+      if (e || !u.user)
+        throw new HttpError(
+          400,
+          "Could not register. An existing account may need verification.",
+        );
+      const { data: claimed, error: ce } = await s
+        .from("platform_ids")
+        .update({ claimed_by: u.user.id })
+        .eq("id", input.platform_id)
+        .is("claimed_by", null)
+        .select();
+      if (ce || !claimed?.length) {
+        await s.auth.admin.deleteUser(u.user.id);
+        throw new HttpError(409, "Platform ID already claimed.");
+      }
+      const { data: p, error: pe } = await s
+        .from("profiles")
+        .insert({
+          id: u.user.id,
+          name: input.name,
+          email: input.email,
+          phone: input.phone,
+          platform_id: input.platform_id,
+        })
+        .select()
+        .single();
+      if (pe) {
+        await s.auth.admin.deleteUser(u.user.id);
+        assertResult(pe);
+      }
+      try {
+        return json({
+          challenge_id: await sendOtp(p as Profile, "signup"),
+          purpose: "signup",
+        });
+      } catch (e) {
+        await s.auth.admin.deleteUser(u.user.id);
+        throw e;
+      }
+    }
+    if (path === "auth/verify" && method === "POST") {
+      const input = verification
+        .extend({ purpose: z.enum(["signup", "login"]) })
+        .parse(await req.json());
+      const uid = await consume(input.challenge_id, input.code, input.purpose);
+      if (input.purpose === "signup") {
+        const { error } = await s.auth.admin.updateUserById(uid, {
+          email_confirm: true,
+        });
+        assertResult(error);
+        const { error: e } = await s
+          .from("profiles")
+          .update({ status: "active" })
+          .eq("id", uid)
+          .eq("status", "pending");
+        assertResult(e);
+      }
+      const { data: p } = await s
+        .from("profiles")
+        .select("status")
+        .eq("id", uid)
+        .single();
+      if (p?.status !== "active")
+        throw new HttpError(403, "This account is not active.");
+      await issueSession(uid);
+      await event("auth.verified", uid);
+      return json({ ok: true });
+    }
+    if (path === "auth/resend" && method === "POST") {
+      const { challenge_id } = z
+        .object({ challenge_id: z.uuid() })
+        .parse(await req.json());
+      const { data: c } = await s
+        .from("otp_challenges")
+        .select("*")
+        .eq("id", challenge_id)
+        .eq("consumed", false)
+        .gt("created_at", new Date(Date.now() - 3600000).toISOString())
+        .maybeSingle();
+      if (!c || c.purpose === "download")
+        throw new HttpError(400, "Please start verification again.");
+      const { data: p } = await s
+        .from("profiles")
+        .select("*")
+        .eq("id", c.user_id)
+        .single();
+      if (!p || p.status === "inactive")
+        throw new HttpError(403, "Account unavailable.");
+      const next = await sendOtp(p as Profile, c.purpose);
+      await s.from("otp_challenges").update({ consumed: true }).eq("id", c.id);
+      return json({ challenge_id: next });
+    }
+    if (path === "auth/logout" && method === "POST") {
+      const jar = await cookies(),
+        t = jar.get("sp_session")?.value;
+      if (t) {
+        const { error } = await s
+          .from("sessions")
+          .delete()
+          .eq("token_hash", tokenDigest(t));
+        assertResult(error);
+      }
+      jar.delete("sp_session");
+      return json({ ok: true });
+    }
+    const user = await currentUser(path.startsWith("admin/"));
+    if (path === "catalog" && method === "GET") {
+      const results = await Promise.all([
+        s
+          .from("projects")
+          .select("*")
+          .eq("published", true)
+          .order("created_at", { ascending: false }),
+        s.from("materials").select("*").eq("published", true),
+        s.from("banners").select("*").eq("published", true),
+        s.from("categories").select("name"),
+        s.from("technologies").select("name"),
+        s.from("favorites").select("item_id,kind").eq("user_id", user.id),
+      ]);
+      results.forEach((r) => assertResult(r.error));
+      const [p, m, b, c, t, f] = results.map((r) => r.data ?? []);
+      const now = new Date().toISOString();
+      return json({
+        profile: user,
+        projects: p.map(({ file_path, ...rest }) => ({
+          ...rest,
+          has_file: !!file_path,
+        })),
+        materials: m.map(({ file_path, ...rest }) => ({
+          ...rest,
+          has_file: !!file_path,
+        })),
+        banners: b.filter(
+          (x) =>
+            (!x.starts_at || x.starts_at <= now) &&
+            (!x.ends_at || x.ends_at >= now),
+        ),
+        categories: c.map((x) => x.name),
+        technologies: t.map((x) => x.name),
+        favorites: f.map((x) => `${x.kind}:${x.item_id}`),
+      });
+    }
+    if (path === "favorites" && method === "POST") {
+      const i = z
+        .object({
+          item_id: z.uuid(),
+          kind: z.enum(["project", "material"]),
+          saved: z.boolean(),
+        })
+        .parse(await req.json());
+      const { data: target } = await s
+        .from(i.kind === "project" ? "projects" : "materials")
+        .select("id")
+        .eq("id", i.item_id)
+        .eq("published", true)
+        .maybeSingle();
+      if (!target) throw new HttpError(404, "Item not found.");
+      const result = i.saved
+        ? await s
+            .from("favorites")
+            .upsert({ user_id: user.id, item_id: i.item_id, kind: i.kind })
+        : await s
+            .from("favorites")
+            .delete()
+            .eq("user_id", user.id)
+            .eq("item_id", i.item_id)
+            .eq("kind", i.kind);
+      assertResult(result.error);
+      return json({ ok: true });
+    }
+    if (path === "profile" && method === "PATCH") {
+      const data = profileInput.parse(await req.json());
+      const { error } = await s.from("profiles").update(data).eq("id", user.id);
+      assertResult(error);
+      return json({ ok: true });
+    }
+    if (path === "profile/photo" && method === "DELETE") {
+      const { error } = await s
+        .from("profiles")
+        .update({ photo_path: null })
+        .eq("id", user.id);
+      assertResult(error);
+      if (user.photo_path)
+        await s.storage.from("avatars").remove([user.photo_path]);
+      return json({ ok: true });
+    }
+    if (path === "downloads/request" && method === "POST") {
+      const { item_id } = z
+        .object({ item_id: z.uuid() })
+        .parse(await req.json());
+      const { data: p } = await s
+        .from("projects")
+        .select("file_path")
+        .eq("id", item_id)
+        .eq("published", true)
+        .maybeSingle();
+      if (!p?.file_path)
+        throw new HttpError(404, "No project file is available.");
+      return json({ challenge_id: await sendOtp(user, "download", item_id) });
+    }
+    if (path === "downloads/verify" && method === "POST") {
+      const i = verification.parse(await req.json());
+      await consume(i.challenge_id, i.code, "download", user.id);
+      const { data: c } = await s
+        .from("otp_challenges")
+        .select("item_id")
+        .eq("id", i.challenge_id)
+        .single();
+      const { data: p } = await s
+        .from("projects")
+        .select("file_path")
+        .eq("id", c?.item_id)
+        .eq("published", true)
+        .single();
+      if (!p?.file_path) throw new HttpError(404, "File unavailable.");
+      const { data, error } = await s.storage
+        .from("project-files")
+        .createSignedUrl(p.file_path, 60, { download: true });
+      assertResult(error);
+      await event("download.authorized", user.id);
+      return json({ url: data?.signedUrl });
+    }
+    if (path === "materials/download" && method === "POST") {
+      const { item_id } = z
+        .object({ item_id: z.uuid() })
+        .parse(await req.json());
+      const { data: m } = await s
+        .from("materials")
+        .select("file_path")
+        .eq("id", item_id)
+        .eq("published", true)
+        .maybeSingle();
+      if (!m?.file_path) throw new HttpError(404, "File unavailable.");
+      const { data, error } = await s.storage
+        .from("study-materials")
+        .createSignedUrl(m.file_path, 60, { download: true });
+      assertResult(error);
+      await event("material.downloaded", user.id);
+      return json({ url: data?.signedUrl });
+    }
+    if (path === "images" && method === "POST") {
+      const i = z
+        .object({
+          bucket: z.enum(["avatars", "project-images"]),
+          path: z.string().max(500),
+        })
+        .parse(await req.json());
+      if (
+        i.bucket === "avatars" &&
+        i.path !== user.photo_path &&
+        user.role !== "admin"
+      )
+        throw new HttpError(403, "Image access denied.");
+      if (i.bucket === "project-images" && user.role !== "admin") {
+        const { data: p } = await s
+          .from("projects")
+          .select("id")
+          .eq("published", true)
+          .contains("image_paths", [i.path])
+          .limit(1);
+        if (!p?.length) throw new HttpError(403, "Image access denied.");
+      }
+      const { data, error } = await s.storage
+        .from(i.bucket)
+        .createSignedUrl(i.path, 300);
+      assertResult(error);
+      return json({ url: data?.signedUrl });
+    }
+    if (path === "uploads" && method === "POST") {
+      await rate(`upload:${user.id}`, 30, 600);
+      const form = await req.formData(),
+        file = form.get("file"),
+        bucket = String(form.get("bucket"));
+      if (
+        !(file instanceof File) ||
+        ![
+          "avatars",
+          "project-images",
+          "project-files",
+          "study-materials",
+        ].includes(bucket)
+      )
+        throw new HttpError(400, "Choose a valid file and destination.");
+      if (bucket !== "avatars" && user.role !== "admin")
+        throw new HttpError(403, "Administrator access required.");
+      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const allowed =
+        bucket === "avatars" || bucket === "project-images"
+          ? ["png", "jpg", "jpeg", "webp"]
+          : bucket === "project-files"
+            ? ["zip"]
+            : ["pdf", "doc", "docx", "ppt", "pptx", "txt", "zip"];
+      const max =
+        bucket === "avatars"
+          ? 2
+          : bucket === "project-images"
+            ? 5
+            : bucket === "project-files"
+              ? 50
+              : 20;
+      if (!allowed.includes(ext) || file.size > max * 1024 * 1024 || !file.size)
+        throw new HttpError(
+          400,
+          `Allowed: ${allowed.join(", ")}. Maximum ${max} MB.`,
+        );
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bucket === "avatars" || bucket === "project-images") {
+        const valid =
+          (ext === "png" &&
+            bytes[0] === 137 &&
+            bytes[1] === 80 &&
+            bytes[2] === 78 &&
+            bytes[3] === 71) ||
+          (["jpg", "jpeg"].includes(ext) &&
+            bytes[0] === 255 &&
+            bytes[1] === 216 &&
+            bytes[2] === 255) ||
+          (ext === "webp" &&
+            Buffer.from(bytes.slice(0, 4)).toString() === "RIFF" &&
+            Buffer.from(bytes.slice(8, 12)).toString() === "WEBP");
+        if (!valid)
+          throw new HttpError(
+            400,
+            "Image content does not match its file type.",
+          );
+      }
+      const path = `${user.id}/${randomUUID()}.${ext}`;
+      const mime: Record<string, string> = {
+        png: "image/png",
+        jpg: "image/jpeg",
+        jpeg: "image/jpeg",
+        webp: "image/webp",
+        pdf: "application/pdf",
+        zip: "application/zip",
+        txt: "text/plain",
+      };
+      const { error } = await s.storage
+        .from(bucket)
+        .upload(path, bytes, {
+          contentType: mime[ext] ?? "application/octet-stream",
+          upsert: false,
+        });
+      assertResult(error);
+      if (bucket === "avatars") {
+        const { error: e } = await s
+          .from("profiles")
+          .update({ photo_path: path })
+          .eq("id", user.id);
+        assertResult(e);
+        if (user.photo_path)
+          await s.storage.from("avatars").remove([user.photo_path]);
+      }
+      await event("file.uploaded", user.id);
+      return json({ path });
+    }
+    if (path === "admin/students" && method === "GET") {
+      const { data, error } = await s
+        .from("profiles")
+        .select("*")
+        .order("created_at", { ascending: false });
+      assertResult(error);
+      const { data: ids, error: e } = await s.from("platform_ids").select("*");
+      assertResult(e);
+      return json({ students: data, platform_ids: ids });
+    }
+    if (path === "admin/students" && method === "POST") {
+      const i = z
+        .object({
+          id: z.string().trim().min(1).max(64),
+          email: z.email().transform((x) => x.toLowerCase()),
+        })
+        .parse(await req.json());
+      const { error } = await s.from("platform_ids").insert(i);
+      if (error)
+        throw new HttpError(409, "Platform ID or email already assigned.");
+      await event("platform_id.assigned", user.id);
+      return json({ ok: true });
+    }
+    if (path === "admin/students" && method === "PATCH") {
+      const i = z
+        .object({
+          id: z.uuid(),
+          name: z.string().min(2).max(100),
+          phone: z.string().max(30),
+          status: z.enum(["active", "inactive"]),
+        })
+        .parse(await req.json());
+      if (i.id === user.id && i.status !== "active")
+        throw new HttpError(400, "You cannot deactivate yourself.");
+      const { data: target } = await s
+        .from("profiles")
+        .select("status")
+        .eq("id", i.id)
+        .single();
+      if (!target || target.status === "pending")
+        throw new HttpError(
+          400,
+          "Pending accounts must complete email verification.",
+        );
+      const { id, ...values } = i;
+      const { error } = await s.from("profiles").update(values).eq("id", id);
+      assertResult(error);
+      if (i.status === "inactive")
+        await s.from("sessions").delete().eq("user_id", id);
+      await event("student.updated", user.id);
+      return json({ ok: true });
+    }
+    if (path === "admin/students" && method === "DELETE") {
+      const { id } = z.object({ id: z.uuid() }).parse(await req.json());
+      if (id === user.id)
+        throw new HttpError(400, "You cannot delete yourself.");
+      const { error } = await s.auth.admin.deleteUser(id);
+      assertResult(error);
+      await event("student.deleted", user.id);
+      return json({ ok: true });
+    }
+    if (path === "admin/events" && method === "GET") {
+      const { data, error } = await s
+        .from("events")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(200);
+      assertResult(error);
+      return json({ items: data });
+    }
+    const table = path.split("/")[1];
+    if (
+      path.startsWith("admin/") &&
+      [
+        "projects",
+        "materials",
+        "banners",
+        "categories",
+        "technologies",
+      ].includes(table)
+    ) {
+      if (method === "GET") {
+        const { data, error } = await s.from(table).select("*");
+        assertResult(error);
+        return json({ items: data });
+      }
+      const input = await req.json(),
+        taxonomy = ["categories", "technologies"].includes(table);
+      if (method === "DELETE") {
+        const field = taxonomy ? "name" : "id",
+          value = (taxonomy ? z.string().min(1).max(60) : z.uuid()).parse(
+            input[field],
+          );
+        const { error } = await s.from(table).delete().eq(field, value);
+        assertResult(error);
+        await event(`${table}.deleted`, user.id);
+        return json({ ok: true });
+      }
+      let values: Record<string, unknown> = taxonomy
+        ? z.object({ name: z.string().trim().min(1).max(60) }).parse(input)
+        : (table === "projects"
+            ? projectInput
+            : table === "materials"
+              ? materialInput
+              : bannerInput
+          ).parse(input);
+      if (table === "banners")
+        values = {
+          ...values,
+          html: sanitizeHtml(String(values.html ?? ""), {
+            allowedTags: [
+              "p",
+              "br",
+              "strong",
+              "em",
+              "ul",
+              "ol",
+              "li",
+              "h2",
+              "h3",
+              "a",
+            ],
+            allowedAttributes: { a: ["href", "title"] },
+            allowedSchemes: ["https", "mailto"],
+          }),
+        };
+      if (method !== "POST" && method !== "PATCH")
+        throw new HttpError(405, "Method not allowed.");
+      const result =
+        method === "PATCH"
+          ? await s
+              .from(table)
+              .update(values)
+              .eq(
+                taxonomy ? "name" : "id",
+                taxonomy
+                  ? z.string().parse(input.original_name)
+                  : z.uuid().parse(input.id),
+              )
+          : await s.from(table).insert(values);
+      assertResult(result.error);
+      await event(`${table}.saved`, user.id);
+      return json({ ok: true });
+    }
+    throw new HttpError(404, "Endpoint not found.");
+  } catch (e) {
+    if (e instanceof z.ZodError)
+      return json({ error: e.issues[0]?.message ?? "Invalid input." }, 400);
+    if (e instanceof HttpError) return json({ error: e.message }, e.status);
+    console.error(e);
+    return json(
+      { error: "An unexpected error occurred. Please try again." },
+      500,
+    );
+  }
+}
+export { handler as GET, handler as POST, handler as PATCH, handler as DELETE };
