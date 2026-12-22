@@ -558,6 +558,30 @@ async function handler(req: Request, ctx: Context) {
       if (method === "GET") {
         const { data, error } = await s.from(table).select("*");
         assertResult(error);
+        if (table === "categories" || table === "technologies") {
+          const projects = await s
+            .from("projects")
+            .select("category,technologies");
+          const materials = await s.from("materials").select("technology");
+          assertResult(projects.error);
+          assertResult(materials.error);
+          return json({
+            items: (data ?? []).map((row) => ({
+              ...row,
+              usage_count:
+                (projects.data ?? []).filter((p) =>
+                  table === "categories"
+                    ? p.category === row.name
+                    : p.technologies.includes(row.name),
+                ).length +
+                (table === "technologies"
+                  ? (materials.data ?? []).filter(
+                      (m) => m.technology === row.name,
+                    ).length
+                  : 0),
+            })),
+          });
+        }
         return json({ items: data });
       }
       const input = await req.json(),
@@ -571,7 +595,7 @@ async function handler(req: Request, ctx: Context) {
         if (error?.code === "23503")
           throw new HttpError(
             409,
-            "This category is used by projects. Move those projects to another category before deleting it.",
+            "This filter is still in use. Update the affected projects or materials before deleting it.",
           );
         assertResult(error);
         await event(`${table}.deleted`, user.id);
@@ -619,6 +643,8 @@ async function handler(req: Request, ctx: Context) {
                   : z.uuid().parse(input.id),
               )
           : await s.from(table).insert(values);
+      if (result.error?.code === "23505")
+        throw new HttpError(409, "A filter with this name already exists.");
       assertResult(result.error);
       await event(`${table}.saved`, user.id);
       return json({ ok: true });

@@ -354,12 +354,14 @@ export default function Admin({
                       {r.email && <small>{r.email}</small>}
                     </td>
                     <td>
-                      {r.category ??
-                        r.technology ??
-                        r.platform_id ??
-                        r.kind ??
-                        r.severity ??
-                        "—"}
+                      {r.usage_count !== undefined
+                        ? `${r.usage_count} linked items`
+                        : (r.category ??
+                          r.technology ??
+                          r.platform_id ??
+                          r.kind ??
+                          r.severity ??
+                          "—")}
                       {r.created_at && tab === "events" && (
                         <small>{new Date(r.created_at).toLocaleString()}</small>
                       )}

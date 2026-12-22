@@ -17,6 +17,12 @@ test("PostgreSQL migration enforces OTP purpose, ownership, expiry, attempts, si
       )
     ).replace("create extension if not exists pgcrypto;", "");
     await db.exec(sql);
+    await db.exec(await readFile(new URL("../supabase/migrations/002_technology_references.sql", import.meta.url), "utf8"));
+    await db.exec("insert into projects(title,category,technologies) values ('Filter test','Frontend',array['React']); insert into materials(title,technology) values ('Filter test','React'); update technologies set name='React renamed' where name='React';");
+    assert.equal((await db.query<{technology:string}>("select technology from materials where title='Filter test'")).rows[0].technology, "React renamed");
+    assert.deepEqual((await db.query<{technologies:string[]}>("select technologies from projects where title='Filter test'")).rows[0].technologies, ["React renamed"]);
+    await assert.rejects(db.exec("delete from technologies where name='React renamed'"));
+    await db.exec("delete from projects where title='Filter test'; delete from materials where title='Filter test'; delete from technologies where name='React renamed';");
     const uid = "11111111-1111-4111-8111-111111111111",
       other = "22222222-2222-4222-8222-222222222222";
     await db.query("insert into auth.users values ($1),($2)", [uid, other]);
