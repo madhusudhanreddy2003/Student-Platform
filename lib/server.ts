@@ -62,9 +62,22 @@ export async function event(
   severity = "info",
   message = "",
 ) {
+  const profile = user_id
+    ? await db()
+        .from("profiles")
+        .select("institute_id")
+        .eq("id", user_id)
+        .maybeSingle()
+    : null;
   const { error } = await db()
     .from("events")
-    .insert({ action, user_id, severity, message });
+    .insert({
+      action,
+      user_id,
+      severity,
+      message,
+      institute_id: profile?.data?.institute_id ?? null,
+    });
   if (error) console.error("Event recording failed", error.code);
 }
 export async function currentUser(admin = false): Promise<Profile> {
@@ -87,17 +100,33 @@ export async function currentUser(admin = false): Promise<Profile> {
     .maybeSingle();
   assertResult(e);
   if (!p) throw new HttpError(401, "This account is unavailable.");
+  const institute = await db()
+    .from("institutes")
+    .select("name,active")
+    .eq("id", p.institute_id)
+    .maybeSingle();
+  assertResult(institute.error);
+  if (!institute.data?.active)
+    throw new HttpError(403, "This institute is unavailable.");
+  p.institute_name = institute.data.name;
   if (admin && p.role !== "admin")
     throw new HttpError(403, "Administrator access required.");
   return p as Profile;
 }
 export async function issueSession(user: string) {
+  const profile = await db()
+    .from("profiles")
+    .select("institute_id")
+    .eq("id", user)
+    .single();
+  assertResult(profile.error);
   const token = randomBytes(32).toString("hex");
   const { error } = await db()
     .from("sessions")
     .insert({
       token_hash: tokenDigest(token),
       user_id: user,
+      institute_id: profile.data!.institute_id,
       expires_at: new Date(Date.now() + 8 * 3600000).toISOString(),
     });
   assertResult(error);
@@ -116,6 +145,14 @@ export async function sendOtp(
 ) {
   if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM)
     throw new HttpError(503, "Email delivery is not configured.");
+  const institute = await db()
+    .from("institutes")
+    .select("active")
+    .eq("id", profile.institute_id)
+    .maybeSingle();
+  assertResult(institute.error);
+  if (!institute.data?.active)
+    throw new HttpError(403, "This institute is unavailable.");
   await rate(`otp:${profile.id}:${purpose}`, 5, 600);
   const id = randomUUID(),
     code = randomInt(0, 1000000).toString().padStart(6, "0");
@@ -124,6 +161,7 @@ export async function sendOtp(
     .insert({
       id,
       user_id: profile.id,
+      institute_id: profile.institute_id,
       purpose,
       item_id,
       code_hash: otpDigest(id, code),

@@ -1,6 +1,36 @@
 import { test, expect } from "@playwright/test";
 import { demoCatalog } from "../../lib/demo";
 
+test("institute admin sees pilot limits and usage", async ({ page }) => {
+  await page.route("**/api/catalog", (route) =>
+    route.fulfill({
+      json: {
+        ...demoCatalog,
+        profile: { ...demoCatalog.profile, role: "admin" },
+      },
+    }),
+  );
+  await page.route("**/api/admin/projects", (route) =>
+    route.fulfill({ json: { items: [] } }),
+  );
+  await page.route("**/api/admin/institute", (route) =>
+    route.fulfill({
+      json: {
+        name: "CodeChamps",
+        storage_used_bytes: 1500000,
+        storage_limit_bytes: 300000000,
+        accounts_used: 1,
+        student_limit: 100,
+        upload_limit_bytes: 20000000,
+      },
+    }),
+  );
+  await page.goto("/admin");
+  await expect(page.getByText("CodeChamps", { exact: true })).toBeVisible();
+  await expect(page.getByText(/1.5 \/ 300 MB storage/)).toBeVisible();
+  await expect(page.getByText(/1 \/ 100 assigned accounts/)).toBeVisible();
+});
+
 test("empty live catalog guides administrators to add content", async ({
   page,
 }) => {

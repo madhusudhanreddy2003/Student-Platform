@@ -17,7 +17,7 @@ Run `npm run check:live` after entering the server configuration. It reports mis
 
 For a temporary no-domain test, Resend's `Student Platform <onboarding@resend.dev>` sender can send only to the email address of your Resend account. Use that same email for the test admin and OTP checks. A verified sender domain is required before sending to students; this restricted test setup is not production launch readiness.
 
-1. Create a Supabase project and run `supabase/migrations/001_platform.sql` in its SQL editor. This creates database tables, rate-limit/OTP functions, and four private storage buckets. The migration is intended for a new project; do not apply it blindly to an existing database.
+1. Create a Supabase project and apply the SQL files in `supabase/migrations` in numeric order, once each. They create the private platform tables/buckets and migrate them into institute workspaces. For existing projects apply only unapplied migrations after reviewing their data migration steps.
 2. Copy `.env.example` to `.env.local`. Configure `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `RESEND_API_KEY`, `EMAIL_FROM`, `APP_ORIGIN`, and `OTP_SECRET` (a random value of at least 32 characters). Use a verified Resend sender domain. Keep service-role and email credentials server-only; never use `NEXT_PUBLIC_` for them.
 3. Set `APP_ORIGIN` to the exact HTTPS origin of the deployed app. State-changing endpoints enforce this origin. Production session cookies are Secure, HttpOnly, SameSite=Lax, and expire after eight hours.
 4. Bootstrap an admin using the instructions below. Students cannot choose their role or create their own Platform IDs.
@@ -26,14 +26,13 @@ For a temporary no-domain test, Resend's `Student Platform <onboarding@resend.de
 
 ### Bootstrap the first admin
 
-In Supabase Auth, create a confirmed user with a strong password. Copy its UUID. Run the following SQL with your own values in the project SQL editor:
+Find the intended institute UUID in the `institutes` table. An operator can issue an email-bound admin invitation:
 
-```sql
-insert into public.platform_ids (id, email, claimed_by)
-values ('ADMIN-001', 'admin@your-domain.com', 'AUTH-USER-UUID');
-insert into public.profiles (id, name, email, platform_id, role, status)
-values ('AUTH-USER-UUID', 'Platform Admin', 'admin@your-domain.com', 'ADMIN-001', 'admin', 'active');
+```sh
+node --env-file=.env.local --use-env-proxy scripts/configure-institute.mjs INSTITUTE_UUID "Institute name" admin@your-domain.com
 ```
+
+The script prints a Platform ID. The account owner uses it at `/signup`, chooses their password, and verifies their email before receiving admin access. The current pilot supports one institute per email address. See `docs/saas-plan.md` for limits and remaining rollout work.
 
 Admin and student sign-in both require a password plus an email OTP. Admin privilege is read from the database for every request; there is no client-side role override. To promote another administrator, use a reviewed database operation, not student-supplied metadata.
 

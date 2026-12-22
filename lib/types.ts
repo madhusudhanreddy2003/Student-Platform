@@ -1,4 +1,6 @@
 export type Profile = {
+  institute_id?: string;
+  institute_name?: string;
   id: string;
   name: string;
   email: string;

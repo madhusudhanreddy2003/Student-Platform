@@ -12,7 +12,9 @@ The database and all four private buckets passed configuration checks. A private
 
 `scripts/check-workflows.mjs` exercises admin access denial, draft/published visibility, per-user favorites, material uploads and signed downloads, download-code ownership and single use, account deactivation, and self-deletion prevention. Run it explicitly with `node --env-file=.env.local --use-env-proxy scripts/check-workflows.mjs` against a running local app. It creates temporary accounts, server-created test sessions, records, and files, then removes them. It does not exercise email delivery or password login. All these workflow checks passed; fixture cleanup was verified.
 
-Two browser tests in `tests/browser/live-catalog.spec.ts` use mocked catalog responses to check empty-catalog guidance and clearing filters. These passed alongside the eight local tests and production build.
+Three browser tests in `tests/browser/live-catalog.spec.ts` use mocked responses to check empty-catalog guidance, clearing filters, and institute usage display. The local suite now has ten tests, including institute migration, quota, cross-institute relationship, and query-scoping checks.
+
+The live workflow script additionally creates two temporary institutes and verifies foreign-institute catalog isolation, deletion denial, file access/attachment denial, storage quota rejection, and disabled-institute denial. These checks passed. The owner remains an active CodeChamps administrator; CodeBuilders is inactive pending onboarding. The production build passed.
 
 ## Additional rollout checks
 

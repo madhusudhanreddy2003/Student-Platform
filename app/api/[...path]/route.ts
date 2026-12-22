@@ -1,3 +1,4 @@
+import { tenantTables } from "@/lib/tenant";
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { randomUUID } from "node:crypto";
@@ -144,6 +145,8 @@ async function handler(req: Request, ctx: Context) {
           email: input.email,
           phone: input.phone,
           platform_id: input.platform_id,
+          institute_id: invite.institute_id,
+          role: invite.role,
         })
         .select()
         .single();
@@ -227,18 +230,64 @@ async function handler(req: Request, ctx: Context) {
       return json({ ok: true });
     }
     const user = await currentUser(path.startsWith("admin/"));
+    const tenant = tenantTables(s, user.institute_id!);
+    async function ownedFile(bucket: string, path: string) {
+      const result = await tenant
+        .from("institute_files")
+        .select("path")
+        .eq("bucket", bucket)
+        .eq("path", path)
+        .maybeSingle();
+      assertResult(result.error);
+      if (!result.data) throw new HttpError(403, "File access denied.");
+    }
+    async function removeOwnedFile(bucket: string, path: string) {
+      await ownedFile(bucket, path);
+      const removed = await s.storage.from(bucket).remove([path]);
+      if (!removed.error) {
+        const result = await tenant
+          .from("institute_files")
+          .delete()
+          .eq("bucket", bucket)
+          .eq("path", path);
+        assertResult(result.error);
+      }
+    }
+    if (path === "admin/institute" && method === "GET") {
+      const institute = await s
+        .from("institutes")
+        .select("*")
+        .eq("id", user.institute_id)
+        .single();
+      const files = await tenant.from("institute_files").select("size_bytes");
+      const accounts = await tenant
+        .from("platform_ids")
+        .select("id", { count: "exact", head: true });
+      assertResult(institute.error);
+      assertResult(files.error);
+      assertResult(accounts.error);
+      return json({
+        ...institute.data,
+        storage_used_bytes: (files.data ?? []).reduce(
+          (total, file) => total + Number(file.size_bytes),
+          0,
+        ),
+        accounts_used: accounts.count ?? 0,
+      });
+    }
+
     if (path === "catalog" && method === "GET") {
       const results = await Promise.all([
-        s
+        tenant
           .from("projects")
           .select("*")
           .eq("published", true)
           .order("created_at", { ascending: false }),
-        s.from("materials").select("*").eq("published", true),
-        s.from("banners").select("*").eq("published", true),
-        s.from("categories").select("name"),
-        s.from("technologies").select("name"),
-        s.from("favorites").select("item_id,kind").eq("user_id", user.id),
+        tenant.from("materials").select("*").eq("published", true),
+        tenant.from("banners").select("*").eq("published", true),
+        tenant.from("categories").select("name"),
+        tenant.from("technologies").select("name"),
+        tenant.from("favorites").select("item_id,kind").eq("user_id", user.id),
       ]);
       results.forEach((r) => assertResult(r.error));
       const [p, m, b, c, t, f] = results.map((r) => r.data ?? []);
@@ -271,7 +320,7 @@ async function handler(req: Request, ctx: Context) {
           saved: z.boolean(),
         })
         .parse(await req.json());
-      const { data: target } = await s
+      const { data: target } = await tenant
         .from(i.kind === "project" ? "projects" : "materials")
         .select("id")
         .eq("id", i.item_id)
@@ -279,10 +328,10 @@ async function handler(req: Request, ctx: Context) {
         .maybeSingle();
       if (!target) throw new HttpError(404, "Item not found.");
       const result = i.saved
-        ? await s
+        ? await tenant
             .from("favorites")
             .upsert({ user_id: user.id, item_id: i.item_id, kind: i.kind })
-        : await s
+        : await tenant
             .from("favorites")
             .delete()
             .eq("user_id", user.id)
@@ -293,25 +342,27 @@ async function handler(req: Request, ctx: Context) {
     }
     if (path === "profile" && method === "PATCH") {
       const data = profileInput.parse(await req.json());
-      const { error } = await s.from("profiles").update(data).eq("id", user.id);
+      const { error } = await tenant
+        .from("profiles")
+        .update(data)
+        .eq("id", user.id);
       assertResult(error);
       return json({ ok: true });
     }
     if (path === "profile/photo" && method === "DELETE") {
-      const { error } = await s
+      const { error } = await tenant
         .from("profiles")
         .update({ photo_path: null })
         .eq("id", user.id);
       assertResult(error);
-      if (user.photo_path)
-        await s.storage.from("avatars").remove([user.photo_path]);
+      if (user.photo_path) await removeOwnedFile("avatars", user.photo_path);
       return json({ ok: true });
     }
     if (path === "downloads/request" && method === "POST") {
       const { item_id } = z
         .object({ item_id: z.uuid() })
         .parse(await req.json());
-      const { data: p } = await s
+      const { data: p } = await tenant
         .from("projects")
         .select("file_path")
         .eq("id", item_id)
@@ -324,18 +375,19 @@ async function handler(req: Request, ctx: Context) {
     if (path === "downloads/verify" && method === "POST") {
       const i = verification.parse(await req.json());
       await consume(i.challenge_id, i.code, "download", user.id);
-      const { data: c } = await s
+      const { data: c } = await tenant
         .from("otp_challenges")
         .select("item_id")
         .eq("id", i.challenge_id)
         .single();
-      const { data: p } = await s
+      const { data: p } = await tenant
         .from("projects")
         .select("file_path")
         .eq("id", c?.item_id)
         .eq("published", true)
         .single();
       if (!p?.file_path) throw new HttpError(404, "File unavailable.");
+      await ownedFile("project-files", p.file_path);
       const { data, error } = await s.storage
         .from("project-files")
         .createSignedUrl(p.file_path, 60, { download: true });
@@ -347,13 +399,14 @@ async function handler(req: Request, ctx: Context) {
       const { item_id } = z
         .object({ item_id: z.uuid() })
         .parse(await req.json());
-      const { data: m } = await s
+      const { data: m } = await tenant
         .from("materials")
         .select("file_path")
         .eq("id", item_id)
         .eq("published", true)
         .maybeSingle();
       if (!m?.file_path) throw new HttpError(404, "File unavailable.");
+      await ownedFile("study-materials", m.file_path);
       const { data, error } = await s.storage
         .from("study-materials")
         .createSignedUrl(m.file_path, 60, { download: true });
@@ -368,6 +421,7 @@ async function handler(req: Request, ctx: Context) {
           path: z.string().max(500),
         })
         .parse(await req.json());
+      await ownedFile(i.bucket, i.path);
       if (
         i.bucket === "avatars" &&
         i.path !== user.photo_path &&
@@ -375,7 +429,7 @@ async function handler(req: Request, ctx: Context) {
       )
         throw new HttpError(403, "Image access denied.");
       if (i.bucket === "project-images" && user.role !== "admin") {
-        const { data: p } = await s
+        const { data: p } = await tenant
           .from("projects")
           .select("id")
           .eq("published", true)
@@ -419,7 +473,7 @@ async function handler(req: Request, ctx: Context) {
           : bucket === "project-images"
             ? 5
             : bucket === "project-files"
-              ? 50
+              ? 20
               : 20;
       if (!allowed.includes(ext) || file.size > max * 1024 * 1024 || !file.size)
         throw new HttpError(
@@ -447,7 +501,7 @@ async function handler(req: Request, ctx: Context) {
             "Image content does not match its file type.",
           );
       }
-      const path = `${user.id}/${randomUUID()}.${ext}`;
+      const path = `${user.institute_id}/${user.id}/${randomUUID()}.${ext}`;
       const mime: Record<string, string> = {
         png: "image/png",
         jpg: "image/jpeg",
@@ -457,30 +511,47 @@ async function handler(req: Request, ctx: Context) {
         zip: "application/zip",
         txt: "text/plain",
       };
+      const reservation = await tenant
+        .from("institute_files")
+        .insert({ bucket, path, size_bytes: file.size });
+      if (reservation.error?.code === "P0001")
+        throw new HttpError(
+          409,
+          "Your institute's storage or upload limit has been reached.",
+        );
+      assertResult(reservation.error);
       const { error } = await s.storage.from(bucket).upload(path, bytes, {
         contentType: mime[ext] ?? "application/octet-stream",
         upsert: false,
       });
-      assertResult(error);
+      if (error) {
+        await tenant
+          .from("institute_files")
+          .delete()
+          .eq("bucket", bucket)
+          .eq("path", path);
+        assertResult(error);
+      }
       if (bucket === "avatars") {
-        const { error: e } = await s
+        const { error: e } = await tenant
           .from("profiles")
           .update({ photo_path: path })
           .eq("id", user.id);
         assertResult(e);
-        if (user.photo_path)
-          await s.storage.from("avatars").remove([user.photo_path]);
+        if (user.photo_path) await removeOwnedFile("avatars", user.photo_path);
       }
       await event("file.uploaded", user.id);
       return json({ path });
     }
     if (path === "admin/students" && method === "GET") {
-      const { data, error } = await s
+      const { data, error } = await tenant
         .from("profiles")
         .select("*")
         .order("created_at", { ascending: false });
       assertResult(error);
-      const { data: ids, error: e } = await s.from("platform_ids").select("*");
+      const { data: ids, error: e } = await tenant
+        .from("platform_ids")
+        .select("*");
       assertResult(e);
       return json({ students: data, platform_ids: ids });
     }
@@ -491,7 +562,12 @@ async function handler(req: Request, ctx: Context) {
           email: z.email().transform((x) => x.toLowerCase()),
         })
         .parse(await req.json());
-      const { error } = await s.from("platform_ids").insert(i);
+      const { error } = await tenant.from("platform_ids").insert(i);
+      if (error?.code === "P0001")
+        throw new HttpError(
+          409,
+          "Your institute's assigned-account limit has been reached.",
+        );
       if (error)
         throw new HttpError(409, "Platform ID or email already assigned.");
       await event("platform_id.assigned", user.id);
@@ -508,7 +584,7 @@ async function handler(req: Request, ctx: Context) {
         .parse(await req.json());
       if (i.id === user.id && i.status !== "active")
         throw new HttpError(400, "You cannot deactivate yourself.");
-      const { data: target } = await s
+      const { data: target } = await tenant
         .from("profiles")
         .select("status")
         .eq("id", i.id)
@@ -519,10 +595,13 @@ async function handler(req: Request, ctx: Context) {
           "Pending accounts must complete email verification.",
         );
       const { id, ...values } = i;
-      const { error } = await s.from("profiles").update(values).eq("id", id);
+      const { error } = await tenant
+        .from("profiles")
+        .update(values)
+        .eq("id", id);
       assertResult(error);
       if (i.status === "inactive")
-        await s.from("sessions").delete().eq("user_id", id);
+        await tenant.from("sessions").delete().eq("user_id", id);
       await event("student.updated", user.id);
       return json({ ok: true });
     }
@@ -530,13 +609,25 @@ async function handler(req: Request, ctx: Context) {
       const { id } = z.object({ id: z.uuid() }).parse(await req.json());
       if (id === user.id)
         throw new HttpError(400, "You cannot delete yourself.");
+      const target = await tenant
+        .from("profiles")
+        .select("id,role")
+        .eq("id", id)
+        .maybeSingle();
+      assertResult(target.error);
+      if (!target.data) throw new HttpError(404, "Account not found.");
+      if (target.data.role === "admin")
+        throw new HttpError(
+          403,
+          "An institute administrator cannot delete another administrator.",
+        );
       const { error } = await s.auth.admin.deleteUser(id);
       assertResult(error);
       await event("student.deleted", user.id);
       return json({ ok: true });
     }
     if (path === "admin/events" && method === "GET") {
-      const { data, error } = await s
+      const { data, error } = await tenant
         .from("events")
         .select("*")
         .order("created_at", { ascending: false })
@@ -556,13 +647,13 @@ async function handler(req: Request, ctx: Context) {
       ].includes(table)
     ) {
       if (method === "GET") {
-        const { data, error } = await s.from(table).select("*");
+        const { data, error } = await tenant.from(table).select("*");
         assertResult(error);
         if (table === "categories" || table === "technologies") {
-          const projects = await s
+          const projects = await tenant
             .from("projects")
             .select("category,technologies");
-          const materials = await s.from("materials").select("technology");
+          const materials = await tenant.from("materials").select("technology");
           assertResult(projects.error);
           assertResult(materials.error);
           return json({
@@ -591,7 +682,7 @@ async function handler(req: Request, ctx: Context) {
           value = (taxonomy ? z.string().min(1).max(60) : z.uuid()).parse(
             input[field],
           );
-        const { error } = await s.from(table).delete().eq(field, value);
+        const { error } = await tenant.from(table).delete().eq(field, value);
         if (error?.code === "23503")
           throw new HttpError(
             409,
@@ -629,11 +720,19 @@ async function handler(req: Request, ctx: Context) {
             allowedSchemes: ["https", "mailto"],
           }),
         };
+      if (typeof values.file_path === "string" && values.file_path)
+        await ownedFile(
+          table === "projects" ? "project-files" : "study-materials",
+          values.file_path,
+        );
+      if (Array.isArray(values.image_paths))
+        for (const image of values.image_paths)
+          await ownedFile("project-images", String(image));
       if (method !== "POST" && method !== "PATCH")
         throw new HttpError(405, "Method not allowed.");
       const result =
         method === "PATCH"
-          ? await s
+          ? await tenant
               .from(table)
               .update(values)
               .eq(
@@ -642,7 +741,7 @@ async function handler(req: Request, ctx: Context) {
                   ? z.string().parse(input.original_name)
                   : z.uuid().parse(input.id),
               )
-          : await s.from(table).insert(values);
+          : await tenant.from(table).insert(values);
       if (result.error?.code === "23505")
         throw new HttpError(409, "A filter with this name already exists.");
       assertResult(result.error);

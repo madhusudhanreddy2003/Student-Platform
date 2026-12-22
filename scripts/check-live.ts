@@ -28,6 +28,8 @@ async function main() {
   );
   let failed = false;
   for (const table of [
+    "institutes",
+    "institute_files",
     "platform_ids",
     "profiles",
     "categories",

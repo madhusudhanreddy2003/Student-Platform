@@ -13,6 +13,8 @@ const users = [],
   ids = [],
   files = [],
   records = [];
+const institutes = [];
+let institute;
 const tag = `workflow-${randomUUID()}`;
 const ok = (result) => {
   if (result.error) throw new Error(result.error.message);
@@ -44,7 +46,7 @@ async function call(user, path, method = "GET", body, status = 200) {
   );
   return data;
 }
-async function user(role) {
+async function user(role, institute_id = institute) {
   const email = `${tag}-${role}-${users.length}@example.invalid`;
   const created = ok(
     await db.auth.admin.createUser({
@@ -59,11 +61,12 @@ async function user(role) {
   ok(
     await db
       .from("platform_ids")
-      .insert({ id: platform, email, claimed_by: created.id }),
+      .insert({ id: platform, email, claimed_by: created.id, institute_id }),
   );
   ok(
     await db.from("profiles").insert({
       id: created.id,
+      institute_id,
       email,
       name: "Workflow test",
       platform_id: platform,
@@ -75,6 +78,7 @@ async function user(role) {
   ok(
     await db.from("sessions").insert({
       user_id: created.id,
+      institute_id,
       token_hash: createHash("sha256").update(token).digest("hex"),
       expires_at: new Date(Date.now() + 600000).toISOString(),
     }),
@@ -82,6 +86,22 @@ async function user(role) {
   return { id: created.id, token };
 }
 try {
+  for (let i = 0; i < 2; i++)
+    institutes.push(
+      ok(
+        await db
+          .from("institutes")
+          .insert({ name: tag + "-" + i })
+          .select("id")
+          .single(),
+      ).id,
+    );
+  institute = institutes[0];
+  for (const id of institutes)
+    ok(
+      await db.from("categories").insert({ name: "Testing", institute_id: id }),
+    );
+  const outsider = await user("admin", institutes[1]);
   const admin = await user("admin"),
     student = await user("student"),
     other = await user("student");
@@ -101,8 +121,7 @@ try {
   const project = {
     title: tag,
     summary: "Temporary integration check",
-    category: ok(await db.from("categories").select("name").limit(1).single())
-      .name,
+    category: "Testing",
     technologies: [],
     problem: "",
     introduction: "",
@@ -126,6 +145,13 @@ try {
   assert(
     (await call(student, "catalog")).projects.some((p) => p.id === row.id),
   );
+  assert(
+    !(await call(outsider, "catalog")).projects.some((p) => p.id === row.id),
+  );
+  await call(outsider, "admin/projects", "DELETE", { id: row.id });
+  assert(ok(await db.from("projects").select("id").eq("id", row.id).single()));
+  await call(outsider, "admin/students", "DELETE", { id: student.id }, 404);
+  console.log("PASS cross-institute catalog and admin mutations are isolated");
   await call(student, "favorites", "POST", {
     item_id: row.id,
     kind: "project",
@@ -156,12 +182,48 @@ try {
     await db.from("materials").select("id").eq("title", tag).single(),
   );
   records.push(["materials", material.id]);
+  await call(
+    outsider,
+    "materials/download",
+    "POST",
+    { item_id: material.id },
+    404,
+  );
+  await call(
+    outsider,
+    "images",
+    "POST",
+    { bucket: "project-images", path: upload.path },
+    403,
+  );
+  await call(
+    outsider,
+    "admin/materials",
+    "POST",
+    {
+      title: tag,
+      description: "",
+      technology: "Testing",
+      format: "TXT",
+      file_path: upload.path,
+      published: true,
+    },
+    403,
+  );
   const link = await call(student, "materials/download", "POST", {
     item_id: material.id,
   });
   assert.equal(await (await fetch(link.url)).text(), tag);
   console.log("PASS private material upload and signed download");
-  const zipPath = `${admin.id}/${tag}.zip`;
+  const zipPath = `${institute}/${admin.id}/${tag}.zip`;
+  ok(
+    await db.from("institute_files").insert({
+      institute_id: institute,
+      bucket: "project-files",
+      path: zipPath,
+      size_bytes: 22,
+    }),
+  );
   files.push(["project-files", zipPath]);
   ok(
     await db.storage
@@ -178,6 +240,7 @@ try {
   ok(
     await db.from("otp_challenges").insert({
       id: challenge,
+      institute_id: institute,
       user_id: student.id,
       purpose: "download",
       item_id: row.id,
@@ -218,6 +281,21 @@ try {
   await call(student, "catalog", "GET", undefined, 401);
   await call(admin, "admin/students", "DELETE", { id: admin.id }, 400);
   console.log("PASS deactivation revokes access and admin cannot delete self");
+  ok(
+    await db
+      .from("institutes")
+      .update({ storage_limit_bytes: 1 })
+      .eq("id", institute),
+  );
+  await call(admin, "uploads", "POST", form, 409);
+  ok(
+    await db
+      .from("institutes")
+      .update({ active: false })
+      .eq("id", institutes[1]),
+  );
+  await call(outsider, "catalog", "GET", undefined, 403);
+  console.log("PASS storage quota enforcement and disabled institute denial");
 } finally {
   for (const [table, id] of records.reverse())
     ok(await db.from(table).delete().eq("id", id));
@@ -228,5 +306,12 @@ try {
     ok(await db.auth.admin.deleteUser(id));
   }
   for (const id of ids) ok(await db.from("platform_ids").delete().eq("id", id));
-  console.log("Temporary workflow accounts, content, and files removed.");
+  for (const id of institutes) {
+    ok(await db.from("institute_files").delete().eq("institute_id", id));
+    ok(await db.from("categories").delete().eq("institute_id", id));
+    ok(await db.from("institutes").delete().eq("id", id));
+  }
+  console.log(
+    "Temporary workflow accounts, institutes, content, and files removed.",
+  );
 }

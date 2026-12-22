@@ -70,6 +70,7 @@ export default function Admin({
   notify: (s: string) => void;
 }) {
   const [tab, setTab] = useState("projects"),
+    [institute, setInstitute] = useState<Row | null>(null),
     [rows, setRows] = useState<Row[]>([]),
     [ids, setIds] = useState<Row[]>([]),
     [edit, setEdit] = useState<Row | null>(null),
@@ -91,6 +92,7 @@ export default function Admin({
                 : (data[tab as "projects" | "materials" | "banners"] as Row[]),
         );
       } else {
+        setInstitute(await api("admin/institute"));
         const r = await api("admin/" + tab);
         setRows(r.items ?? r.students ?? []);
         setIds(r.platform_ids ?? []);
@@ -275,6 +277,21 @@ export default function Admin({
         </div>
       )}
       <div className="stats">
+        {institute && (
+          <div className="panel">
+            <span>
+              <b>{institute.name}</b>
+              {(institute.storage_used_bytes / 1000000).toFixed(1)} /{" "}
+              {(institute.storage_limit_bytes / 1000000).toFixed(0)} MB storage
+              <br />
+              {institute.accounts_used} / {institute.student_limit} assigned
+              accounts
+              <br />
+              Up to {(institute.upload_limit_bytes / 1000000).toFixed(0)} MB per
+              upload
+            </span>
+          </div>
+        )}
         <div className="panel">
           <FolderOpen />
           <span>

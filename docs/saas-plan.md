@@ -1,27 +1,27 @@
-# Institute SaaS implementation sequence
+# Two-institute pilot
 
-Current release remains a single-institute application. Do not onboard unrelated institutes until isolation checks pass.
+## Implemented
 
-## Filter management
+The existing account and content belong to CodeChamps. CodeBuilders is reserved as an inactive second workspace. Institute admins can only read or modify their own content, filters, students, invitations, events, and file references. Browser database roles retain default-deny access. Privileged server queries use an allowlisted tenant adapter with institute ownership derived from the authenticated account, never a request body.
 
-Implemented: category/technology CRUD, usage counts, technology rename propagation to projects and materials, deletion protection for used filters, catalog refresh after edits.
+The pilot supports one institute per account, with globally unique emails and Platform IDs. Cross-institute memberships and workspace switching are deferred. Categories and technologies have institute-specific names. Technology renames propagate only within their institute; linked filters cannot be deleted.
 
-Next: stable filter identifiers, visibility and display order, replacement of a used filter during deletion. Retain hidden options in admin editors while excluding them from student filter menus.
+Database limits: 300,000,000 bytes of files, 100 assigned account IDs (including admins and unused invitations), and 20,000,000 bytes per upload. Concurrent reservations serialize on the institute row. Smaller image limits still apply. Admins see institute name, storage usage, assigned accounts, and upload limit. Disabling an institute blocks access without deleting content.
 
-## Institute isolation
+Private file ownership is checked before issuing links or attaching files to content. New paths include institute and user IDs; existing files retain their paths and belong to the original institute. Deleting content retains its stored files and storage usage. Failed or abandoned uploads may require operator reconciliation; no automatic orphan cleanup runs.
 
-Introduce institutes and memberships rather than adding an institute field to the global user identity. A user may belong to multiple institutes with different roles. Sessions must select an institute and every request must verify active membership. Platform IDs and filter names become unique within an institute, not globally.
+## Provisioning CodeBuilders
 
-Backfill the existing data into the owner's initial institute. Scope projects, materials, banners, favorites, invitations, events, and challenges to it. Use composite foreign keys to prevent cross-institute references. Replace technology text arrays with scoped relation rows before exposing institute-specific filters.
+An operator supplies its administrator email using:
 
-The current server uses privileged Supabase clients, so RLS alone does not protect tenant access. Scope every query and mutation by the verified institute, including admin endpoints, signed URLs, uploads, OTP targets, and deletions. Add database policies for normal user access and minimize privileged operations. Store new files under institute-scoped prefixes; migrate existing file references without losing access.
+`node --env-file=.env.local --use-env-proxy scripts/configure-institute.mjs INSTITUTE_ID "CodeBuilders" ADMIN_EMAIL`
 
-Gate release on two-institute tests covering guessed IDs, role differences, sessions, invitations, file paths, signed downloads, and OTP ownership. Preserve the owner's current account throughout migration.
+This activates the workspace, seeds filters, and prints a Platform ID bound to the administrator email. It does not send mail or set a password. The administrator registers and verifies their email before receiving access. Ordinary institute admins cannot grant administrator invitations or change institute ownership.
 
-## Onboarding and branding
+The Resend test sender currently only delivers to the owner's email. CodeBuilders onboarding needs email delivery to its administrator. Domain purchase remains deferred; OTP verification must not be removed to bypass that limitation.
 
-After isolation passes, add institute creation, owner membership, workspace selection, name/logo/colors, invitations, and setup progress. Keep platform-operator privileges separate from institute admin privileges. Run a small pilot before opening public signup.
+## Validation and remaining work
 
-## Limits and subscriptions
+Local tests cover migration preservation, scoped filter renames, capacity, default-deny access, and the tenant query adapter. Live fixture checks cover foreign institute records and deletions, file attachment/access denial, private downloads, favorites, OTP ownership and reuse, and account deactivation. Test fixtures are removed afterward.
 
-Meter students and storage per institute. Enforce quotas on the server. Choose billing provider, currency, prices, trial length, and cancellation policy before implementing checkout and verified, idempotent billing webhooks. Domain purchase and broad email delivery remain deferred by the owner.
+Pending: multi-institute memberships, logos/colors, self-service onboarding, filter hiding/reordering, actual bandwidth accounting, subscriptions, external monitoring, and automated backup/restore drills. Signed-link authorization events do not measure actual downloaded bytes. Pilot quotas are application limits, not guaranteed Supabase free-tier capacity.
