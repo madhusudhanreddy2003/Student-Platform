@@ -36,6 +36,47 @@ async function handler(req: Request, ctx: Context) {
       method = req.method,
       s = db();
     if (method !== "GET") sameOrigin(req);
+    if (path === "auth/reset-password" && method === "POST") {
+      const input = z
+        .object({
+          token: z.string().min(20).max(512),
+          password: credentials.shape.password,
+        })
+        .parse(await req.json());
+      await rate(`recovery:${input.token}`, 5, 900);
+      const recovery = db();
+      const { data, error } = await recovery.auth.verifyOtp({
+        token_hash: input.token,
+        type: "recovery",
+      });
+      if (error || !data.user || !data.session)
+        throw new HttpError(
+          400,
+          "This reset link is invalid or expired. Request a new link.",
+        );
+      const updated = await recovery.auth.updateUser({
+        password: input.password,
+      });
+      if (updated.error)
+        throw new HttpError(
+          400,
+          "Could not update the password. Request a fresh link and choose a different password.",
+        );
+      const sessions = await s
+        .from("sessions")
+        .delete()
+        .eq("user_id", data.user.id);
+      assertResult(sessions.error);
+      const challenges = await s
+        .from("otp_challenges")
+        .delete()
+        .eq("user_id", data.user.id);
+      assertResult(challenges.error);
+      await recovery.auth.signOut({ scope: "global" });
+      (await cookies()).delete("sp_session");
+      await event("auth.password_reset", data.user.id);
+      return json({ ok: true });
+    }
     if (path === "auth/login" && method === "POST") {
       const input = credentials.parse(await req.json());
       await rate(`login:${input.email}`, 10, 900);
@@ -416,12 +457,10 @@ async function handler(req: Request, ctx: Context) {
         zip: "application/zip",
         txt: "text/plain",
       };
-      const { error } = await s.storage
-        .from(bucket)
-        .upload(path, bytes, {
-          contentType: mime[ext] ?? "application/octet-stream",
-          upsert: false,
-        });
+      const { error } = await s.storage.from(bucket).upload(path, bytes, {
+        contentType: mime[ext] ?? "application/octet-stream",
+        upsert: false,
+      });
       assertResult(error);
       if (bucket === "avatars") {
         const { error: e } = await s
