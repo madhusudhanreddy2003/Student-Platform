@@ -39,17 +39,20 @@ async function handler(req: Request, ctx: Context) {
     if (path === "auth/login" && method === "POST") {
       const input = credentials.parse(await req.json());
       await rate(`login:${input.email}`, 10, 900);
-      const { data, error } = await s.auth.signInWithPassword(input);
+      // Signing in changes this client's authorization to the user's session.
+      // Keep it separate from the server client used for protected tables.
+      const { data, error } = await db().auth.signInWithPassword(input);
       if (error || !data.user) {
         await event("login.rejected", null, "warning");
         throw new HttpError(400, "Invalid credentials or unverified account.");
       }
-      const { data: p } = await s
+      const { data: p, error: profileError } = await s
         .from("profiles")
         .select("*")
         .eq("id", data.user.id)
         .eq("status", "active")
         .maybeSingle();
+      assertResult(profileError);
       if (!p) throw new HttpError(403, "This account is not active.");
       return json({
         challenge_id: await sendOtp(p as Profile, "login"),
