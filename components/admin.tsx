@@ -159,6 +159,7 @@ export default function Admin({
             : edit;
         await api("admin/" + tab, editing ? "PATCH" : "POST", payload);
         await refresh();
+        setData(await api("catalog"));
       }
       setEdit(null);
       notify("Changes saved.");
@@ -191,6 +192,7 @@ export default function Admin({
       } else {
         await api("admin/" + tab, "DELETE", deleteRow);
         await refresh();
+        setData(await api("catalog"));
       }
       setDeleteRow(null);
       notify("Item deleted.");

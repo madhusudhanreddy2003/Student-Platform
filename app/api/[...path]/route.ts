@@ -568,6 +568,11 @@ async function handler(req: Request, ctx: Context) {
             input[field],
           );
         const { error } = await s.from(table).delete().eq(field, value);
+        if (error?.code === "23503")
+          throw new HttpError(
+            409,
+            "This category is used by projects. Move those projects to another category before deleting it.",
+          );
         assertResult(error);
         await event(`${table}.deleted`, user.id);
         return json({ ok: true });

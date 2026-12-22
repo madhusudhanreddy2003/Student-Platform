@@ -6,7 +6,15 @@ TypeScript, production compilation, input-validation tests, and browser workflow
 
 An embedded PostgreSQL test applies the migration in PGlite with mocked Supabase auth/storage schemas, exercises the real OTP and rate-limit functions, and checks table/function access denial. This validates SQL behavior locally; it does not replace staging checks against Supabase Auth, hosted PostgreSQL, Storage, and Resend.
 
-## Required live-service checks (not run without service credentials)
+## Verified against the connected live services
+
+The database and all four private buckets passed configuration checks. A private file upload and signed download passed. The owner confirmed email receipt and successful sign-in. Password recovery was tested with a temporary account: the old password and reused reset link were rejected, and the new password worked.
+
+`scripts/check-workflows.mjs` exercises admin access denial, draft/published visibility, per-user favorites, material uploads and signed downloads, download-code ownership and single use, account deactivation, and self-deletion prevention. Run it explicitly with `node --env-file=.env.local --use-env-proxy scripts/check-workflows.mjs` against a running local app. It creates temporary accounts, server-created test sessions, records, and files, then removes them. It does not exercise email delivery or password login. All these workflow checks passed; fixture cleanup was verified.
+
+Two browser tests in `tests/browser/live-catalog.spec.ts` use mocked catalog responses to check empty-catalog guidance and clearing filters. These passed alongside the eight local tests and production build.
+
+## Additional rollout checks
 
 - Apply the migration in a clean staging Supabase project and confirm all tables/buckets are private and direct anon/authenticated calls are denied.
 - Bootstrap one admin, assign two student IDs to two different emails, and register both. Reject unknown IDs, another email's ID, and already-claimed IDs. Confirm password verification alone does not create an app session.

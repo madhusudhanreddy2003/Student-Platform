@@ -870,14 +870,43 @@ export default function Platform({ demo }: { demo: boolean }) {
                   </div>
                   <div className="project-grid">{projects.map(card)}</div>
                   {!projects.length && (
-                    <Empty
-                      title={
-                        page === "favorites"
-                          ? "Your collection starts here"
-                          : "No projects found"
-                      }
-                      text="Try another filter or save a project that catches your eye."
-                    />
+                    <div>
+                      <Empty
+                        title={
+                          page === "favorites"
+                            ? "Your collection starts here"
+                            : data.projects.length
+                              ? "No matching projects"
+                              : "No projects published yet"
+                        }
+                        text={
+                          page === "favorites"
+                            ? "Save projects to find them here."
+                            : data.projects.length
+                              ? "Clear your filters to explore all available projects."
+                              : data.profile.role === "admin"
+                                ? "Add a project and publish it from the admin panel to make it available here."
+                                : "Your administrator will add projects here soon."
+                        }
+                      />
+                      {page !== "favorites" &&
+                        (data.projects.length ? (
+                          <button
+                            className="text-button"
+                            onClick={() => {
+                              setQuery("");
+                              setCategory("All projects");
+                              setTechnology("");
+                            }}
+                          >
+                            Clear filters
+                          </button>
+                        ) : data.profile.role === "admin" ? (
+                          <a className="text-button" href="/admin">
+                            Add your first project <ArrowRight size={16} />
+                          </a>
+                        ) : null)}
+                    </div>
                   )}
                 </>
               )}
@@ -915,6 +944,16 @@ export default function Platform({ demo }: { demo: boolean }) {
                     </article>
                   ))}
                 </div>
+              )}
+              {page === "materials" && !materials.length && (
+                <Empty
+                  title="No study materials yet"
+                  text={
+                    data.profile.role === "admin"
+                      ? "Upload and publish a document in the admin panel to make it available here."
+                      : "Published study materials will appear here."
+                  }
+                />
               )}
               <footer className="page-footer">
                 <span>
