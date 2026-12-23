@@ -100,18 +100,36 @@ export async function currentUser(admin = false): Promise<Profile> {
     .maybeSingle();
   assertResult(e);
   if (!p) throw new HttpError(401, "This account is unavailable.");
+  const owner = await db()
+    .from("platform_owners")
+    .select("user_id")
+    .eq("user_id", p.id)
+    .maybeSingle();
+  assertResult(owner.error);
+  p.is_owner = !!owner.data;
   const institute = await db()
     .from("institutes")
-    .select("name,active")
+    .select("name,active,subscription_expires_at")
     .eq("id", p.institute_id)
     .maybeSingle();
   assertResult(institute.error);
-  if (!institute.data?.active)
+  if (
+    !p.is_owner &&
+    (!institute.data?.active ||
+      (institute.data.subscription_expires_at &&
+        Date.parse(institute.data.subscription_expires_at) <= Date.now()))
+  )
     throw new HttpError(403, "This institute is unavailable.");
-  p.institute_name = institute.data.name;
+  p.institute_name = institute.data?.name;
   if (admin && p.role !== "admin")
     throw new HttpError(403, "Administrator access required.");
   return p as Profile;
+}
+export async function currentOwner() {
+  const profile = await currentUser();
+  if (!profile.is_owner)
+    throw new HttpError(403, "SaaS owner access required.");
+  return profile;
 }
 export async function issueSession(user: string) {
   const profile = await db()
@@ -147,11 +165,22 @@ export async function sendOtp(
     throw new HttpError(503, "Email delivery is not configured.");
   const institute = await db()
     .from("institutes")
-    .select("active")
+    .select("active,subscription_expires_at")
     .eq("id", profile.institute_id)
     .maybeSingle();
   assertResult(institute.error);
-  if (!institute.data?.active)
+  const owner = await db()
+    .from("platform_owners")
+    .select("user_id")
+    .eq("user_id", profile.id)
+    .maybeSingle();
+  assertResult(owner.error);
+  if (
+    !owner.data &&
+    (!institute.data?.active ||
+      (institute.data.subscription_expires_at &&
+        Date.parse(institute.data.subscription_expires_at) <= Date.now()))
+  )
     throw new HttpError(403, "This institute is unavailable.");
   await rate(`otp:${profile.id}:${purpose}`, 5, 600);
   const id = randomUUID(),

@@ -105,6 +105,82 @@ try {
   const admin = await user("admin"),
     student = await user("student"),
     other = await user("student");
+  await call(null, "owner/dashboard", "GET", undefined, 401);
+  for (const actor of [admin, student, outsider])
+    await call(actor, "owner/dashboard", "GET", undefined, 403);
+  await call(
+    admin,
+    "owner/admins",
+    "POST",
+    {
+      institute_id: institute,
+      name: "Escalation",
+      email: `${tag}-denied@example.invalid`,
+    },
+    403,
+  );
+  ok(await db.from("platform_owners").insert({ user_id: admin.id }));
+  await call(admin, "owner/dashboard");
+  const newInstitute = await call(admin, "owner/institutes", "POST", {
+    name: tag + "-created",
+    active: false,
+    storage_limit_bytes: 300000000,
+    student_limit: 100,
+    upload_limit_bytes: 20000000,
+    subscription_expires_at: null,
+  });
+  institutes.push(newInstitute.institute.id);
+  assert.equal(newInstitute.institute.active, false);
+  assert(
+    ok(
+      await db
+        .from("categories")
+        .select("name")
+        .eq("institute_id", newInstitute.institute.id),
+    ).length > 0,
+  );
+  const invitation = await call(admin, "owner/admins", "POST", {
+    institute_id: institute,
+    name: "Invited administrator",
+    email: `${tag}-invited@example.invalid`,
+  });
+  ids.push(invitation.platform_id);
+  const invited = ok(
+    await db
+      .from("platform_ids")
+      .select("role,admin_name")
+      .eq("id", invitation.platform_id)
+      .single(),
+  );
+  assert.equal(invited.role, "admin");
+  assert.equal(invited.admin_name, "Invited administrator");
+  const payment = {
+    institute_id: institute,
+    amount_minor: 12345,
+    currency: "INR",
+    paid_at: new Date().toISOString(),
+    reference: tag,
+  };
+  await call(admin, "owner/payments", "POST", payment);
+  await call(admin, "owner/payments", "POST", payment, 409);
+  const limits = {
+    id: institutes[1],
+    name: tag + "-second",
+    active: true,
+    storage_limit_bytes: 300000000,
+    student_limit: 100,
+    upload_limit_bytes: 20000000,
+    subscription_expires_at: "2020-01-01T00:00:00Z",
+  };
+  await call(admin, "owner/institutes", "PATCH", limits);
+  await call(outsider, "catalog", "GET", undefined, 403);
+  await call(admin, "owner/institutes", "PATCH", {
+    ...limits,
+    subscription_expires_at: null,
+  });
+  console.log(
+    "PASS owner role enforcement, admin invitations, duplicate-payment prevention, and subscription expiry",
+  );
   for (const table of [
     "projects",
     "materials",
@@ -302,6 +378,8 @@ try {
   for (const [bucket, path] of files)
     ok(await db.storage.from(bucket).remove([path]));
   for (const id of users) {
+    ok(await db.from("owner_events").delete().eq("actor_id", id));
+    ok(await db.from("institute_payments").delete().eq("recorded_by", id));
     ok(await db.from("events").delete().eq("user_id", id));
     ok(await db.auth.admin.deleteUser(id));
   }
@@ -309,6 +387,7 @@ try {
   for (const id of institutes) {
     ok(await db.from("institute_files").delete().eq("institute_id", id));
     ok(await db.from("categories").delete().eq("institute_id", id));
+    ok(await db.from("technologies").delete().eq("institute_id", id));
     ok(await db.from("institutes").delete().eq("id", id));
   }
   console.log(

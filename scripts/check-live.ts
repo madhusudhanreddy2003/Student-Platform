@@ -29,6 +29,9 @@ async function main() {
   let failed = false;
   for (const table of [
     "institutes",
+    "platform_owners",
+    "institute_payments",
+    "owner_events",
     "institute_files",
     "platform_ids",
     "profiles",

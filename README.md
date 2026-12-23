@@ -38,6 +38,8 @@ Admin and student sign-in both require a password plus an email OTP. Admin privi
 
 ## Features
 
+- SaaS owner workspace at `/owner`: create institutes, manage limits and expiry, issue institute-admin invitations, record received payments, and review owner activity. Owner grants are separate from institute-admin roles. See `docs/super-admin.md`.
+
 - Project search, categories, technology filters, sorting, dedicated project pages, sample-image gallery, requirements and architecture sections.
 - Separate signup, login and download OTP purposes. Download challenges are bound to a user and a project; successful verification issues a 60-second signed download URL.
 - Account-specific project/material favorites, profile edits, avatar upload/replacement/removal, study-material downloads, dark mode and mobile navigation.

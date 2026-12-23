@@ -1,4 +1,5 @@
 export type Profile = {
+  is_owner?: boolean;
   institute_id?: string;
   institute_name?: string;
   id: string;

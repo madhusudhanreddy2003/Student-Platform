@@ -24,4 +24,6 @@ The Resend test sender currently only delivers to the owner's email. CodeBuilder
 
 Local tests cover migration preservation, scoped filter renames, capacity, default-deny access, and the tenant query adapter. Live fixture checks cover foreign institute records and deletions, file attachment/access denial, private downloads, favorites, OTP ownership and reuse, and account deactivation. Test fixtures are removed afterward.
 
-Pending: multi-institute memberships, logos/colors, self-service onboarding, filter hiding/reordering, actual bandwidth accounting, subscriptions, external monitoring, and automated backup/restore drills. Signed-link authorization events do not measure actual downloaded bytes. Pilot quotas are application limits, not guaranteed Supabase free-tier capacity.
+The owner workspace at `/owner` now supports institute provisioning, admin invitations, manual payment records, subscription expiry, and suspension. See `docs/super-admin.md` for its permissions and workflow.
+
+Pending: multi-institute memberships, logos/colors, self-service onboarding, filter hiding/reordering, actual bandwidth accounting, automated billing, external monitoring, and automated backup/restore drills. Signed-link authorization events do not measure actual downloaded bytes. Pilot quotas are application limits, not guaranteed Supabase free-tier capacity.

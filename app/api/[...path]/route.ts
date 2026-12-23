@@ -141,7 +141,7 @@ async function handler(req: Request, ctx: Context) {
         .from("profiles")
         .insert({
           id: u.user.id,
-          name: input.name,
+          name: invite.admin_name ?? input.name,
           email: input.email,
           phone: input.phone,
           platform_id: input.platform_id,
@@ -586,9 +586,14 @@ async function handler(req: Request, ctx: Context) {
         throw new HttpError(400, "You cannot deactivate yourself.");
       const { data: target } = await tenant
         .from("profiles")
-        .select("status")
+        .select("status,role")
         .eq("id", i.id)
         .single();
+      if (target?.role === "admin" && i.id !== user.id)
+        throw new HttpError(
+          403,
+          "An institute administrator cannot modify another administrator.",
+        );
       if (!target || target.status === "pending")
         throw new HttpError(
           400,

@@ -77,6 +77,15 @@ test("institute migration preserves data, scopes filters, and enforces capacity 
         "utf8",
       ),
     );
+    await db.exec(
+      await readFile(
+        new URL(
+          "../supabase/migrations/005_platform_owner.sql",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
     const institutes = (
       await db.query<{ id: string; active: boolean }>(
         "select id,active from institutes order by active desc",
@@ -151,6 +160,12 @@ test("institute migration preserves data, scopes filters, and enforces capacity 
     );
     await db.exec("set role anon");
     await assert.rejects(db.query("select * from institutes"));
+    for (const table of [
+      "platform_owners",
+      "institute_payments",
+      "owner_events",
+    ])
+      await assert.rejects(db.query(`select * from ${table}`));
   } finally {
     await db.close();
   }

@@ -482,6 +482,12 @@ export default function Platform({ demo }: { demo: boolean }) {
           </button>
         </div>
         <div className="sidebar-bottom">
+          {data.profile.is_owner && (
+            <button onClick={() => router.push("/owner")}>
+              <ShieldCheck size={18} />
+              Super Admin
+            </button>
+          )}
           {(demo || data.profile.role === "admin") && (
             <button
               onClick={() => router.push("/admin")}

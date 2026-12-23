@@ -18,6 +18,8 @@ The live workflow script additionally creates two temporary institutes and verif
 
 ## Additional rollout checks
 
+The Super Admin release adds two owner-validation tests (12 local tests total), three owner browser tests (six live-mode UI tests total), and live checks for owner-only access, institute creation, admin invitations, payment-reference uniqueness, and subscription expiry. All passed. The mobile owner screen was visually reviewed; temporary institutes, users, invitations, and payment records were removed.
+
 - Apply the migration in a clean staging Supabase project and confirm all tables/buckets are private and direct anon/authenticated calls are denied.
 - Bootstrap one admin, assign two student IDs to two different emails, and register both. Reject unknown IDs, another email's ID, and already-claimed IDs. Confirm password verification alone does not create an app session.
 - Exercise wrong, expired, reused and concurrently submitted OTPs; only one verification may consume a challenge. Verify login/signup codes cannot authorize a project download and another student's session cannot consume it.
