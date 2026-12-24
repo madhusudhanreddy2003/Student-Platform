@@ -12,6 +12,8 @@ export type Profile = {
   photo_path?: string | null;
 };
 export type Project = {
+  source_url?: string | null;
+  has_file?: boolean;
   id: string;
   title: string;
   summary: string;

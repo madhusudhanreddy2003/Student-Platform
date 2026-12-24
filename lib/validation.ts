@@ -20,6 +20,23 @@ export const profileInput = z.object({
   phone: z.string().max(30),
 });
 export const projectInput = z.object({
+  source_url: z
+    .union([
+      z.url().refine((value) => {
+        if (!URL.canParse(value)) return false;
+        const url = new URL(value);
+        return (
+          url.protocol === "https:" &&
+          url.hostname === "github.com" &&
+          !url.username &&
+          !url.password
+        );
+      }, "Use an HTTPS GitHub repository URL."),
+      z.literal(""),
+      z.null(),
+    ])
+    .optional()
+    .transform((value) => value || null),
   title: z.string().min(2).max(160),
   summary: z.string().max(1000),
   category: z.string().min(1).max(60),

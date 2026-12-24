@@ -1,6 +1,27 @@
 import { test, expect } from "@playwright/test";
 import { demoCatalog } from "../../lib/demo";
 
+test("imported project links to GitHub without offering an absent ZIP", async ({
+  page,
+}) => {
+  const project = {
+    ...demoCatalog.projects[0],
+    source_url: "https://github.com/example/project",
+    file_path: null,
+    has_file: false,
+  };
+  await page.route("**/api/catalog", (route) =>
+    route.fulfill({ json: { ...demoCatalog, projects: [project] } }),
+  );
+  await page.goto(`/projects/${project.id}`);
+  await expect(
+    page.getByRole("link", { name: "View on GitHub" }),
+  ).toHaveAttribute("href", project.source_url);
+  await expect(
+    page.getByRole("button", { name: "Download project", exact: true }),
+  ).toHaveCount(0);
+});
+
 test("institute admin sees pilot limits and usage", async ({ page }) => {
   await page.route("**/api/catalog", (route) =>
     route.fulfill({

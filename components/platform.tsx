@@ -645,14 +645,28 @@ export default function Platform({ demo }: { demo: boolean }) {
                       ))}
                     </div>
                     <div className="detail-actions">
-                      <button
-                        className="primary"
-                        disabled={busy}
-                        onClick={() => requestDownload(current)}
-                      >
-                        <Download size={18} />
-                        Download project
-                      </button>
+                      {current.source_url && (
+                        <a
+                          className="secondary"
+                          href={current.source_url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          View on GitHub <ArrowUpRight size={16} />
+                        </a>
+                      )}
+                      {(!current.source_url ||
+                        current.has_file ||
+                        current.file_path) && (
+                        <button
+                          className="primary"
+                          disabled={busy}
+                          onClick={() => requestDownload(current)}
+                        >
+                          <Download size={18} />
+                          Download project
+                        </button>
+                      )}
                       <button
                         className="secondary"
                         onClick={() => favorite(current.id, "project")}

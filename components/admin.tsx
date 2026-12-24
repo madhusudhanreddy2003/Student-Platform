@@ -471,6 +471,7 @@ export default function Admin({
               {tab === "projects" && (
                 <>
                   {field("summary", "Short summary", true)}
+                  {field("source_url", "GitHub repository URL")}
                   <label>
                     Category
                     <select
