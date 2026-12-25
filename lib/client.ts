@@ -10,7 +10,17 @@ export async function api(path: string, method = "GET", body?: unknown) {
           ? undefined
           : JSON.stringify(body),
   });
-  const result = await response.json();
+  const unavailable =
+    "The server is temporarily unavailable or your preview session has expired. Refresh this page and try again.";
+  if (!response.headers.get("content-type")?.includes("application/json"))
+    throw new Error(unavailable);
+  let result;
+  try {
+    result = await response.json();
+  } catch {
+    throw new Error(unavailable);
+  }
+  if (!result || typeof result !== "object") throw new Error(unavailable);
   if (!response.ok) throw new Error(result.error ?? "Request failed.");
   return result;
 }
