@@ -119,9 +119,42 @@ try {
     },
     403,
   );
-  ok(await db.from("platform_owners").insert({ user_id: admin.id }));
-  await call(admin, "owner/dashboard");
-  const newInstitute = await call(admin, "owner/institutes", "POST", {
+  const owner = await user("owner");
+  ok(await db.from("platform_owners").insert({ user_id: owner.id }));
+  await call(owner, "admin/students", "GET", undefined, 403);
+  assert.equal((await call(owner, "catalog")).projects.length, 0);
+  await call(
+    admin,
+    "admin/students",
+    "PATCH",
+    { id: owner.id, name: "Denied", phone: "", status: "inactive" },
+    403,
+  );
+  await call(admin, "admin/students", "DELETE", { id: owner.id }, 403);
+  await call(owner, "owner/dashboard");
+  const onboardBody = {
+    request_id: randomUUID(),
+    name: tag + "-onboard",
+    admin_name: "New Admin",
+    email: tag + "-onboard@example.invalid",
+    plan_type: "trial",
+    storage_limit_bytes: 300000000,
+    student_limit: 100,
+    upload_limit_bytes: 20000000,
+    subscription_expires_at: new Date(Date.now() + 86400000).toISOString(),
+  };
+  const onboarded = await call(owner, "owner/onboarding", "POST", onboardBody);
+  institutes.push(onboarded.institute_id);
+  ids.push(onboarded.platform_id);
+  assert.deepEqual(
+    await call(owner, "owner/onboarding", "POST", onboardBody),
+    onboarded,
+  );
+  assert(new URL(onboarded.signup_url).searchParams.get("platform_id"));
+  console.log(
+    "PASS owner-only workspace and atomic retry-safe client onboarding",
+  );
+  const newInstitute = await call(owner, "owner/institutes", "POST", {
     name: tag + "-created",
     active: false,
     storage_limit_bytes: 300000000,
@@ -139,7 +172,7 @@ try {
         .eq("institute_id", newInstitute.institute.id),
     ).length > 0,
   );
-  const invitation = await call(admin, "owner/admins", "POST", {
+  const invitation = await call(owner, "owner/admins", "POST", {
     institute_id: institute,
     name: "Invited administrator",
     email: `${tag}-invited@example.invalid`,
@@ -161,8 +194,8 @@ try {
     paid_at: new Date().toISOString(),
     reference: tag,
   };
-  await call(admin, "owner/payments", "POST", payment);
-  await call(admin, "owner/payments", "POST", payment, 409);
+  await call(owner, "owner/payments", "POST", payment);
+  await call(owner, "owner/payments", "POST", payment, 409);
   const limits = {
     id: institutes[1],
     name: tag + "-second",
@@ -172,9 +205,9 @@ try {
     upload_limit_bytes: 20000000,
     subscription_expires_at: "2020-01-01T00:00:00Z",
   };
-  await call(admin, "owner/institutes", "PATCH", limits);
+  await call(owner, "owner/institutes", "PATCH", limits);
   await call(outsider, "catalog", "GET", undefined, 403);
-  await call(admin, "owner/institutes", "PATCH", {
+  await call(owner, "owner/institutes", "PATCH", {
     ...limits,
     subscription_expires_at: null,
   });

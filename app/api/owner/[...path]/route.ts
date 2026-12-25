@@ -13,6 +13,7 @@ import {
   instituteInput,
   adminInvitation,
   paymentInput,
+  onboardingInput,
 } from "@/lib/owner-validation";
 export const runtime = "nodejs";
 type Context = { params: Promise<{ path: string[] }> };
@@ -60,6 +61,9 @@ async function handler(req: Request, context: Context) {
       ]);
       results.forEach((result) => assertResult(result.error));
       return json({
+        email_test_mode:
+          !process.env.EMAIL_FROM ||
+          process.env.EMAIL_FROM.includes("@resend.dev"),
         institutes: results[0].data,
         admins: results[1].data,
         payments: results[2].data,
@@ -68,6 +72,24 @@ async function handler(req: Request, context: Context) {
       });
     }
     await rate(`owner:${owner.id}`, 60, 600);
+    if (path === "onboarding" && req.method === "POST") {
+      const input = onboardingInput.parse(await req.json());
+      const result = await client.rpc("onboard_institute", {
+        actor: owner.id,
+        request: input,
+      });
+      if (result.error?.code === "23505")
+        throw new HttpError(
+          409,
+          "This email already has an invitation. Review its existing institute assignment.",
+        );
+      assertResult(result.error);
+      const url = new URL("/signup", process.env.APP_ORIGIN);
+      url.searchParams.set("email", result.data.email);
+      url.searchParams.set("platform_id", result.data.platform_id);
+      url.searchParams.set("name", input.admin_name);
+      return json({ ...result.data, signup_url: url.toString() });
+    }
     if (path === "institutes" && req.method === "POST") {
       const input = instituteInput.parse(await req.json());
       const created = await client
@@ -111,15 +133,13 @@ async function handler(req: Request, context: Context) {
     if (path === "admins" && req.method === "POST") {
       const input = adminInvitation.parse(await req.json());
       const id = `ADMIN-${randomUUID()}`;
-      const created = await client
-        .from("platform_ids")
-        .insert({
-          id,
-          institute_id: input.institute_id,
-          email: input.email,
-          admin_name: input.name,
-          role: "admin",
-        });
+      const created = await client.from("platform_ids").insert({
+        id,
+        institute_id: input.institute_id,
+        email: input.email,
+        admin_name: input.name,
+        role: "admin",
+      });
       if (created.error?.code === "23505")
         throw new HttpError(
           409,

@@ -183,14 +183,22 @@ async function handler(req: Request, ctx: Context) {
       }
       const { data: p } = await s
         .from("profiles")
-        .select("status")
+        .select("status,role")
         .eq("id", uid)
         .single();
       if (p?.status !== "active")
         throw new HttpError(403, "This account is not active.");
       await issueSession(uid);
       await event("auth.verified", uid);
-      return json({ ok: true });
+      return json({
+        ok: true,
+        next:
+          p.role === "owner"
+            ? "/owner"
+            : p.role === "admin"
+              ? "/admin"
+              : "/projects",
+      });
     }
     if (path === "auth/resend" && method === "POST") {
       const { challenge_id } = z
@@ -274,6 +282,23 @@ async function handler(req: Request, ctx: Context) {
         ),
         accounts_used: accounts.count ?? 0,
       });
+    }
+
+    if (user.role === "owner") {
+      if (path === "catalog" && method === "GET")
+        return json({
+          profile: user,
+          projects: [],
+          materials: [],
+          banners: [],
+          categories: [],
+          technologies: [],
+          favorites: [],
+        });
+      throw new HttpError(
+        403,
+        "Use the Super Admin workspace to manage institutes.",
+      );
     }
 
     if (path === "catalog" && method === "GET") {
@@ -547,6 +572,7 @@ async function handler(req: Request, ctx: Context) {
       const { data, error } = await tenant
         .from("profiles")
         .select("*")
+        .neq("role", "owner")
         .order("created_at", { ascending: false });
       assertResult(error);
       const { data: ids, error: e } = await tenant
@@ -589,7 +615,7 @@ async function handler(req: Request, ctx: Context) {
         .select("status,role")
         .eq("id", i.id)
         .single();
-      if (target?.role === "admin" && i.id !== user.id)
+      if (target && target.role !== "student" && i.id !== user.id)
         throw new HttpError(
           403,
           "An institute administrator cannot modify another administrator.",
@@ -621,7 +647,7 @@ async function handler(req: Request, ctx: Context) {
         .maybeSingle();
       assertResult(target.error);
       if (!target.data) throw new HttpError(404, "Account not found.");
-      if (target.data.role === "admin")
+      if (target.data.role !== "student")
         throw new HttpError(
           403,
           "An institute administrator cannot delete another administrator.",

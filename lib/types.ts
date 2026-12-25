@@ -7,7 +7,7 @@ export type Profile = {
   email: string;
   phone: string;
   platform_id: string;
-  role: "student" | "admin";
+  role: "student" | "admin" | "owner";
   status: string;
   photo_path?: string | null;
 };

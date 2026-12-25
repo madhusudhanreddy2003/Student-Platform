@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "@/lib/client";
 import "./owner.css";
+import Onboarding from "@/components/onboarding";
 type Institute = {
   id: string;
   name: string;
@@ -12,6 +13,7 @@ type Institute = {
   subscription_expires_at: string | null;
 };
 type Dashboard = {
+  email_test_mode?: boolean;
   institutes: Institute[];
   admins: {
     id: string;
@@ -145,7 +147,14 @@ export default function OwnerPage() {
           <h1>Super Admin</h1>
           <p>Institutes, administrators, and subscriptions.</p>
         </div>
-        <a href="/projects">Back to workspace</a>
+        <button
+          onClick={async () => {
+            await api("auth/logout", "POST");
+            window.location.assign("/login");
+          }}
+        >
+          Sign out
+        </button>
       </header>
       {error && (
         <p className="notice" role="alert">
@@ -166,6 +175,14 @@ export default function OwnerPage() {
       {!data && !error && <p>Loading owner workspace…</p>}
       {data && (
         <>
+          {data.email_test_mode && (
+            <p className="notice" role="status">
+              Email delivery is in test mode. Institute admins cannot finish OTP
+              verification until a sending domain is verified. Invitations can
+              be prepared now.
+            </p>
+          )}
+          <Onboarding onCreated={load} />
           <section className="panel">
             <div className="section-heading">
               <h2>Institutes</h2>
@@ -198,6 +215,16 @@ export default function OwnerPage() {
                     {i.subscription_expires_at
                       ? new Date(i.subscription_expires_at).toLocaleDateString()
                       : "No expiry set"}
+                  </p>
+                  <p>
+                    Admin onboarding:{" "}
+                    {data.admins.some(
+                      (a) => a.institute_id === i.id && a.status === "active",
+                    )
+                      ? "Email verified · active admin"
+                      : data.invitations.some((a) => a.institute_id === i.id)
+                        ? "Invitation created · awaiting registration and OTP"
+                        : "Admin invitation needed"}
                   </p>
                   <button disabled={busy} onClick={() => setEdit(i)}>
                     Manage {i.name}
@@ -374,7 +401,11 @@ export default function OwnerPage() {
                   {name(i.institute_id)}
                   <br />
                   Platform ID: <code>{i.id}</code> ·{" "}
-                  <a href="/signup">Registration page</a>
+                  <a
+                    href={`/signup?${new URLSearchParams({ email: i.email, platform_id: i.id, name: i.admin_name ?? "" })}`}
+                  >
+                    Admin setup link
+                  </a>
                 </p>
               ))}
           </section>

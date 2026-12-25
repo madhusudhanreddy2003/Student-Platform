@@ -203,7 +203,9 @@ export default function Platform({ demo }: { demo: boolean }) {
   async function load() {
     if (!demo) {
       try {
-        setData(await api("catalog"));
+        const catalog = await api("catalog");
+        if (catalog.profile.role === "owner") router.replace("/owner");
+        setData(catalog);
       } catch (e) {
         setData(null);
         if (!pathname.startsWith("/login") && !pathname.startsWith("/signup"))
@@ -331,10 +333,10 @@ export default function Platform({ demo }: { demo: boolean }) {
     <Auth
       demo={demo}
       signup={page === "signup"}
-      onSuccess={async () => {
+      onSuccess={async (next) => {
         await load();
         setPopup(true);
-        router.push("/projects");
+        router.push(next ?? "/projects");
       }}
       notify={notify}
     />
@@ -1095,7 +1097,7 @@ function Auth({
 }: {
   demo: boolean;
   signup: boolean;
-  onSuccess: () => void;
+  onSuccess: (next?: string) => void;
   notify: (s: string) => void;
 }) {
   const [challenge, setChallenge] = useState<{
@@ -1104,6 +1106,12 @@ function Auth({
     } | null>(null),
     [busy, setBusy] = useState(false);
   const router = useRouter();
+  const [invitation, setInvitation] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setInvitation(
+      Object.fromEntries(new URLSearchParams(window.location.search)),
+    );
+  }, []);
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const values = Object.fromEntries(new FormData(e.currentTarget));
@@ -1123,8 +1131,11 @@ function Auth({
         return;
       }
       if (challenge) {
-        await api("auth/verify", "POST", { ...challenge, code: values.code });
-        onSuccess();
+        const verified = await api("auth/verify", "POST", {
+          ...challenge,
+          code: values.code,
+        });
+        onSuccess(verified.next);
       } else
         setChallenge(
           await api(signup ? "auth/register" : "auth/login", "POST", values),
@@ -1212,6 +1223,7 @@ function Auth({
                       Full name
                       <input
                         name="name"
+                        defaultValue={invitation.name ?? ""}
                         required
                         minLength={2}
                         autoComplete="name"
@@ -1225,6 +1237,7 @@ function Auth({
                       Assigned Platform ID
                       <input
                         name="platform_id"
+                        defaultValue={invitation.platform_id ?? ""}
                         required
                         placeholder="Your admin-provided ID"
                       />
@@ -1235,6 +1248,7 @@ function Auth({
                   Email address
                   <input
                     name="email"
+                    defaultValue={invitation.email ?? ""}
                     type="email"
                     required
                     autoComplete="email"
@@ -1311,7 +1325,7 @@ function Auth({
             </p>
           )}
           {demo && (
-            <button className="secondary full" onClick={onSuccess}>
+            <button className="secondary full" onClick={() => onSuccess()}>
               Explore the demo workspace
             </button>
           )}

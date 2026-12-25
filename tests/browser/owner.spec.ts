@@ -105,3 +105,38 @@ test("denied users see no owner controls", async ({ page }) => {
     0,
   );
 });
+
+test("owner onboards a trial institute with an email-bound admin setup link", async ({
+  page,
+}) => {
+  await page.route("**/api/owner/dashboard", (r) =>
+    r.fulfill({ json: { ...dashboard, email_test_mode: true } }),
+  );
+  let payload: any;
+  await page.route("**/api/owner/onboarding", (r) => {
+    payload = r.request().postDataJSON();
+    return r.fulfill({
+      json: {
+        email: "admin@example.com",
+        platform_id: "ADMIN-NEW",
+        signup_url: "https://example.com/signup?platform_id=ADMIN-NEW",
+      },
+    });
+  });
+  await page.goto("/owner");
+  await page
+    .getByLabel("Institute name", { exact: true })
+    .fill("New Institute");
+  await page.getByLabel("First admin name").fill("New Admin");
+  await page.getByLabel("First admin email").fill("admin@example.com");
+  await page.getByLabel("Access expiry (UTC date)").fill("2099-01-01");
+  await page.getByRole("button", { name: "Create client workspace" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Workspace and invitation created" }),
+  ).toBeVisible();
+  expect(payload.plan_type).toBe("trial");
+  expect(payload.student_limit).toBe(100);
+  await expect(
+    page.getByText("Email delivery is in test mode.", { exact: false }),
+  ).toBeVisible();
+});
